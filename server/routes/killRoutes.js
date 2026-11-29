@@ -22,7 +22,6 @@ const ALLOWED_FEATURE_SWITCHES = [
   'AGENT_LEAD_LOCK',
 ];
 
-// 1. Public Status Endpoint (Includes Mistri Signup Switch & Upazila Quota)
 router.get('/public-status', async (req, res, next) => {
   try {
     const records = await Kill.find().lean();
@@ -33,12 +32,12 @@ router.get('/public-status', async (req, res, next) => {
       govtAuditEnabled: false,
     };
     let hotlineConfig = {
-      number: process.env.HOTLINE_NUMBER || '',
+      number: process.env.HOTLINE_NUMBER || '01885165203',
       isLive: false,
     };
     let mistriSignupControl = {
       newMistriSignupEnabled: true,
-      maxMistriPerUpazila: 0, // 0 = Unlimited
+      maxMistriPerUpazila: 0,
     };
 
     records.forEach((item) => {
@@ -76,7 +75,6 @@ router.get('/public-status', async (req, res, next) => {
   }
 });
 
-// 2. Get All Kill Rules (Super Admin Only)
 router.get('/', requireRole(['SuperAdmin']), async (req, res, next) => {
   try {
     const kills = await Kill.find().sort({ updatedAt: -1 }).lean();
@@ -90,8 +88,6 @@ router.get('/', requireRole(['SuperAdmin']), async (req, res, next) => {
     next(error);
   }
 });
-
-// 3. Toggle Individual Feature Switch or Suspend Specific Phone
 router.post('/', requireRole(['SuperAdmin']), async (req, res, next) => {
   try {
     const { killType, target, phone, isKilled, active, reason } = req.body;
@@ -127,7 +123,6 @@ router.post('/', requireRole(['SuperAdmin']), async (req, res, next) => {
           killType: finalType,
           target: finalTarget,
           status: finalStatus,
-          active: finalStatus,
           reason: reason || 'Controlled by Super Admin',
           updatedBy: adminId,
         },
@@ -167,8 +162,6 @@ router.post('/', requireRole(['SuperAdmin']), async (req, res, next) => {
     next(error);
   }
 });
-
-// 4. NEW (v3.8.1): Toggle New Mistri Signup ON/OFF & Upazila Quota Control
 router.patch('/mistri-signup', requireRole(['SuperAdmin']), async (req, res, next) => {
   try {
     const { newMistriSignupEnabled, maxMistriPerUpazila, reason } = req.body;
@@ -197,7 +190,7 @@ router.patch('/mistri-signup', requireRole(['SuperAdmin']), async (req, res, nex
         $set: {
           killType: 'MISTRI_SIGNUP',
           target: 'MISTRI_SIGNUP_CONTROL',
-          status: !newMistriSignupEnabled, // consistent with kill status (true = killed/paused)
+          status: !newMistriSignupEnabled,
           newMistriSignupEnabled,
           maxMistriPerUpazila: parsedQuota,
           reason: String(reason || 'Mistri registration & quota updated by Super Admin').trim(),
@@ -246,8 +239,6 @@ router.patch('/mistri-signup', requireRole(['SuperAdmin']), async (req, res, nex
     next(error);
   }
 });
-
-// 5. Govt Compliance Switches
 router.patch('/govt-switches', requireRole(['SuperAdmin']), async (req, res, next) => {
   try {
     const { autoVatEnabled, nbrBinMandateEnabled, govtAuditEnabled } = req.body;
@@ -291,6 +282,10 @@ router.patch('/govt-switches', requireRole(['SuperAdmin']), async (req, res, nex
       { upsert: true, new: true, runValidators: true }
     );
 
+    if (req.app.get('io')) {
+      req.app.get('io').emit('system:govtFlagsUpdated', updatedFlags);
+    }
+
     await AuditLog.create({
       user: adminId,
       role: 'SuperAdmin',
@@ -310,4 +305,64 @@ router.patch('/govt-switches', requireRole(['SuperAdmin']), async (req, res, nex
   }
 });
 
-// 6. Live Hotline Config
+router.patch('/hotline', requireRole(['SuperAdmin']), async (req, res, next) => {
+  try {
+    const { number, isLive } = req.body;
+    const adminId = req.user?.id || req.user?.superAdminId || 'SA_2026_MASTER';
+
+    const existing = await Kill.findOne({ target: 'HOTLINE_CONFIG' }).lean();
+    const currentHotline = existing?.hotlineConfig || {
+      number: process.env.HOTLINE_NUMBER || '01885165203',
+      isLive: true,
+    };
+
+    const updatedHotline = {
+      number: number !== undefined ? String(number).trim() : currentHotline.number,
+      isLive: isLive !== undefined ? Boolean(isLive) : currentHotline.isLive,
+    };
+
+    const record = await Kill.findOneAndUpdate(
+      { target: 'HOTLINE_CONFIG' },
+      {
+        $set: {
+          killType: 'FEATURE',
+          target: 'HOTLINE_CONFIG',
+          status: !updatedHotline.isLive,
+          hotlineConfig: updatedHotline,
+          updatedBy: adminId,
+        },
+        $push: {
+          auditHistory: {
+            action: `HOTLINE_UPDATED_${updatedHotline.isLive ? 'LIVE' : 'OFF'}`,
+            changedBy: adminId,
+            changedAt: new Date(),
+          },
+        },
+      },
+      { upsert: true, new: true, runValidators: true }
+    );
+
+    if (req.app.get('io')) {
+      req.app.get('io').emit('system:hotlineUpdated', updatedHotline);
+    }
+
+    await AuditLog.create({
+      user: adminId,
+      role: 'SuperAdmin',
+      action: `HOTLINE_UPDATED_${updatedHotline.isLive ? 'LIVE' : 'OFF'}`,
+      category: 'ADMIN',
+      ipAddress: req.ip || '',
+      details: updatedHotline,
+    }).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      message: 'Live hotline configuration updated successfully.',
+      hotlineConfig: record.hotlineConfig,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+module.exports = router;
