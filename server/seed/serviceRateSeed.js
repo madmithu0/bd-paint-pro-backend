@@ -1,202 +1,109 @@
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+const mongoose = require('mongoose');
 const ServiceCategory = require('../models/ServiceCategory');
 
-const DEFAULT_SERVICES = [
+const initialServices = [
   {
-    code: 'DISTEMPER',
-    name: 'Distemper Paint',
     nameEn: 'Distemper Paint',
-    nameBn: 'ডিস্টেম্পার পেইন্ট',
-    applicationArea: 'Low budget rental houses',
-    specialtyArea: 'Low budget rental houses',
+    nameBn: 'Distemper Paint',
     slotSqftPerDay: 800,
     defaultCoats: 2,
-    perCoatRateMultiplier: 0.4,
-    labourRatePerSqft: 4,
-    withMaterialRatePerSqft: 9,
-    displayOrder: 1,
+    labourRatePerSqft: 8,
+    withMaterialRatePerSqft: 14,
+    availableBrands: ['Berger', 'Asian Paints', 'Rainbow']
   },
   {
-    code: 'PLASTIC_EMULSION',
-    name: 'Plastic Emulsion / Regular Paint',
-    nameEn: 'Plastic Emulsion / Regular Paint',
-    nameBn: 'প্লাস্টিক ইমালশন / রেগুলার পেইন্ট',
-    applicationArea: 'Interior walls',
-    specialtyArea: 'Interior walls',
-    slotSqftPerDay: 700,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.4,
-    labourRatePerSqft: 7,
-    withMaterialRatePerSqft: 18,
-    displayOrder: 2,
-  },
-  {
-    code: 'WEATHERCOAT',
-    name: 'Weathercoat Exterior Paint',
-    nameEn: 'Weathercoat Exterior Paint',
-    nameBn: 'ওয়েদারকোট এক্সটেরিয়র পেইন্ট',
-    applicationArea: 'Exterior walls',
-    specialtyArea: 'Exterior walls',
-    slotSqftPerDay: 600,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.45,
-    labourRatePerSqft: 9,
-    withMaterialRatePerSqft: 25,
-    displayOrder: 3,
-  },
-  {
-    code: 'PUTTY_AND_PAINT',
-    name: 'Wall Putty + Paint',
-    nameEn: 'Wall Putty + Paint',
-    nameBn: 'ওয়াল পুটি + পেইন্ট',
-    applicationArea: 'New plaster walls',
-    specialtyArea: 'New plaster walls',
-    slotSqftPerDay: 450,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.4,
-    labourRatePerSqft: 12,
-    withMaterialRatePerSqft: 32,
-    displayOrder: 4,
-  },
-  {
-    code: 'LUXURY_SILK',
-    name: 'Luxury Silk / Velvet Finish',
-    nameEn: 'Luxury Silk / Velvet Finish',
-    nameBn: 'লাক্সারি সিল্ক / ভেলভেট ফিনিশ',
-    applicationArea: 'Drawing room and living area',
-    specialtyArea: 'Drawing room and living area',
-    slotSqftPerDay: 450,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.45,
-    labourRatePerSqft: 18,
-    withMaterialRatePerSqft: 50,
-    displayOrder: 5,
-  },
-  {
-    code: 'TEXTURE_PAINT',
-    name: 'Designer Texture Paint',
-    nameEn: 'Designer Texture Paint',
-    nameBn: 'ডিজাইনার টেক্সচার পেইন্ট',
-    applicationArea: 'Single accent feature wall',
-    specialtyArea: 'Single accent feature wall',
-    slotSqftPerDay: 350,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.5,
-    labourRatePerSqft: 22,
-    withMaterialRatePerSqft: 60,
-    displayOrder: 6,
-  },
-  {
-    code: 'MARBLE_STONE',
-    name: 'Marble / Stone Effect Paint',
-    nameEn: 'Marble / Stone Effect Paint',
-    nameBn: 'মার্বেল / স্টোন ইফেক্ট পেইন্ট',
-    applicationArea: 'Luxury architectural finishing',
-    specialtyArea: 'Luxury architectural finishing',
-    slotSqftPerDay: 400,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.5,
-    labourRatePerSqft: 28,
-    withMaterialRatePerSqft: 85,
-    displayOrder: 7,
-  },
-  {
-    code: 'ENAMEL_LACQUER',
-    name: 'Enamel / Lacquer Polish',
-    nameEn: 'Enamel / Lacquer Polish',
-    nameBn: 'এনামেল / ল্যাকার পলিশ',
-    applicationArea: 'Doors, windows, and metal grills',
-    specialtyArea: 'Doors, windows, and metal grills',
-    slotSqftPerDay: 300,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.4,
-    labourRatePerSqft: 15,
-    withMaterialRatePerSqft: 38,
-    displayOrder: 8,
-  },
-  {
-    code: 'WATERPROOFING',
-    name: 'Waterproofing Roof & Bath Coating',
-    nameEn: 'Waterproofing Roof & Bath Coating',
-    nameBn: 'ওয়াটারপ্রুফিং রুফ ও বাথ কোটিং',
-    applicationArea: 'Rooftops and bathrooms',
-    specialtyArea: 'Rooftops and bathrooms',
-    slotSqftPerDay: 500,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.45,
-    labourRatePerSqft: 12,
-    withMaterialRatePerSqft: 38,
-    displayOrder: 9,
-  },
-  {
-    code: 'DAMP_PROOF',
-    name: 'Damp-Proof Treatment & Coating',
-    nameEn: 'Damp-Proof Treatment & Coating',
-    nameBn: 'ড্যাম্প-প্রুফ ট্রিটমেন্ট ও কোটিং',
-    applicationArea: 'Damp and moisture-affected walls',
-    specialtyArea: 'Damp and moisture-affected walls',
-    slotSqftPerDay: 400,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.45,
-    labourRatePerSqft: 14,
-    withMaterialRatePerSqft: 42,
-    displayOrder: 10,
-  },
-  {
-    code: 'SELF_CLEANING',
-    name: 'Self-Cleaning Dust-Repellent Paint',
-    nameEn: 'Self-Cleaning Dust-Repellent Paint',
-    nameBn: 'সেলফ-ক্লিনিং ডাস্ট-রিপেলেন্ট পেইন্ট',
-    applicationArea: 'Self-cleaning exterior and interior surfaces',
-    specialtyArea: 'Self-cleaning exterior and interior surfaces',
-    slotSqftPerDay: 600,
-    defaultCoats: 2,
-    perCoatRateMultiplier: 0.45,
-    labourRatePerSqft: 25,
-    withMaterialRatePerSqft: 75,
-    displayOrder: 11,
-  },
-  {
-    code: 'AIR_PURIFYING',
-    name: 'Air-Purifying Anti-Odor Paint',
-    nameEn: 'Air-Purifying Anti-Odor Paint',
-    nameBn: 'এয়ার-পিউরিফাইং অ্যান্টি-অডোর পেইন্ট',
-    applicationArea: 'Smoke and odor absorbing indoor spaces',
-    specialtyArea: 'Smoke and odor absorbing indoor spaces',
+    nameEn: 'Plastic / Emulsion Paint',
+    nameBn: 'Plastic / Emulsion Paint',
     slotSqftPerDay: 550,
     defaultCoats: 2,
-    perCoatRateMultiplier: 0.4,
-    labourRatePerSqft: 22,
-    withMaterialRatePerSqft: 68,
-    displayOrder: 12,
+    labourRatePerSqft: 10,
+    withMaterialRatePerSqft: 18,
+    availableBrands: ['Berger Robbialac', 'Asian Royale', 'Roxy']
   },
   {
-    code: 'HEAT_REFLECTIVE',
-    name: 'Heat-Reflective Cool Roof & Wall Paint',
-    nameEn: 'Heat-Reflective Cool Roof & Wall Paint',
-    nameBn: 'হিট-রিফ্লেক্টিভ কুল রুফ ও ওয়াল পেইন্ট',
-    applicationArea: 'Heat reduction for rooms and rooftops',
-    specialtyArea: 'Heat reduction for rooms and rooftops',
+    nameEn: 'Luxury Silk / Royal Finish',
+    nameBn: 'Luxury Silk / Royal Finish',
+    slotSqftPerDay: 450,
+    defaultCoats: 2,
+    labourRatePerSqft: 12,
+    withMaterialRatePerSqft: 24,
+    availableBrands: ['Berger Luxury Silk', 'Asian Royale Luxury']
+  },
+  {
+    nameEn: 'Weathercoat Exterior',
+    nameBn: 'Weathercoat Exterior',
+    slotSqftPerDay: 500,
+    defaultCoats: 2,
+    labourRatePerSqft: 11,
+    withMaterialRatePerSqft: 22,
+    availableBrands: ['Berger WeatherCoat', 'Asian Apex']
+  },
+  {
+    nameEn: 'Enamel Wood & Grill Paint',
+    nameBn: 'Enamel Wood & Grill Paint',
+    slotSqftPerDay: 350,
+    defaultCoats: 2,
+    labourRatePerSqft: 14,
+    withMaterialRatePerSqft: 26,
+    availableBrands: ['Berger Jhilik', 'Asian Apcolite']
+  },
+  {
+    nameEn: 'Damp & Nona Repair',
+    nameBn: 'Damp & Nona Repair',
+    slotSqftPerDay: 300,
+    defaultCoats: 2,
+    labourRatePerSqft: 15,
+    withMaterialRatePerSqft: 28,
+    availableBrands: ['Berger DampGuard', 'Dr. Fixit']
+  },
+  {
+    nameEn: 'Illusion & Texture Design',
+    nameBn: 'Illusion & Texture Design',
+    slotSqftPerDay: 350,
+    defaultCoats: 2,
+    labourRatePerSqft: 18,
+    withMaterialRatePerSqft: 35,
+    availableBrands: ['Berger Illusions', 'Asian Royale Play']
+  },
+  {
+    nameEn: 'Heat-Reducing Roof Paint',
+    nameBn: 'Heat-Reducing Roof Paint',
     slotSqftPerDay: 600,
     defaultCoats: 2,
-    perCoatRateMultiplier: 0.45,
-    labourRatePerSqft: 20,
-    withMaterialRatePerSqft: 65,
-    displayOrder: 13,
-  },
+    labourRatePerSqft: 12,
+    withMaterialRatePerSqft: 25,
+    availableBrands: ['Berger WeatherCoat Kool', 'Asian SmartCare Damp Proof']
+  }
 ];
 
-const seedDefaultServiceRates = async () => {
+const seedDatabase = async () => {
+  const mongoUri = process.env.MONGO_URI || process.env.DATABASE_URI;
+  if (!mongoUri) {
+    console.error('Error: MONGO_URI is not defined in server/.env');
+    process.exit(1);
+  }
+
   try {
-    const existingCount = await ServiceCategory.countDocuments();
-    if (existingCount === 0) {
-      await ServiceCategory.insertMany(DEFAULT_SERVICES);
+    await mongoose.connect(mongoUri);
+    console.log('Connected to MongoDB.');
+
+    for (const service of initialServices) {
+      await ServiceCategory.findOneAndUpdate(
+        { nameEn: service.nameEn },
+        { $setOnInsert: service },
+        { upsert: true, new: true }
+      );
     }
+
+    console.log('Service categories seeded safely without overwriting existing custom rates.');
+    await mongoose.disconnect();
+    process.exit(0);
   } catch (error) {
-    throw new Error(`Failed to seed default service rates: ${error.message}`);
+    console.error('Database seeding failed:', error.message);
+    process.exit(1);
   }
 };
 
-module.exports = {
-  DEFAULT_SERVICES,
-  seedDefaultServiceRates,
-};
+seedDatabase();
