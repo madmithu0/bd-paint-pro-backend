@@ -263,3 +263,7 @@ process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 module.exports = { app, server, io };
+
+app.use('/api/v1/kill', require('./routes/killRoutes'));
+app.use('/api/v1/services', require('./routes/serviceCategoryRoutes'));
+
