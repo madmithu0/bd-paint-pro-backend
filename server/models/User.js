@@ -30,45 +30,32 @@ const userSchema = new mongoose.Schema(
     name: {
       type: String,
       required: [true, 'Name is required'],
+      unique: true,
       trim: true,
-      maxlength: 100,
+      minlength: [3, 'Name must be at least 3 characters'],
+      maxlength: [50, 'Name cannot exceed 50 characters'],
     },
     phone: {
       type: String,
-      required: [true, 'Phone number is required'],
-      unique: true,
       trim: true,
-      index: true,
+      sparse: true,
+      unique: true,
     },
     email: {
       type: String,
       trim: true,
       lowercase: true,
       sparse: true,
-    },
-    role: {
-      type: String,
-      enum: {
-        values: ['Customer', 'Mistri', 'Agent', 'Merchant', 'Admin', 'SuperAdmin'],
-        message: 'Invalid user role specified.',
-      },
-      default: 'Customer',
-      required: true,
+      unique: true,
     },
     passwordHash: {
       type: String,
       required: [true, 'Password is required'],
-      minlength: 8,
       select: false,
     },
     passwordChangedAt: {
       type: Date,
       default: null,
-    },
-    passwordHistory: {
-      type: [String],
-      default: [],
-      select: false,
     },
     failedLoginAttempts: {
       type: Number,
@@ -76,97 +63,6 @@ const userSchema = new mongoose.Schema(
     },
     lockUntil: {
       type: Date,
-      default: null,
-    },
-    walletAccounts: {
-      type: [walletAccountSchema],
-      default: [],
-    },
-    termsAcceptedVersion: {
-      type: String,
-      default: null,
-    },
-    merchantCommissionAgreed: {
-      type: Boolean,
-      default: false,
-    },
-    accountStatus: {
-      type: String,
-      enum: ['Pending', 'Active', 'Suspended', 'Banned'],
-      default: 'Active',
-    },
-    verify: {
-      type: Boolean,
-      default: false,
-    },
-    active: {
-      type: Boolean,
-      default: true,
-    },
-    suspended: {
-      type: Boolean,
-      default: false,
-    },
-    blockReason: {
-      type: String,
-      default: null,
-    },
-    nidNumber: {
-      type: String,
-      default: null,
-    },
-    nidPhotoUrl: {
-      type: String,
-      default: null,
-    },
-    skills: {
-      type: [String],
-      default: [],
-    },
-    capableServices: [
-      {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'ServiceCategory',
-      },
-    ],
-    isAvailable: {
-      type: Boolean,
-      default: true,
-      index: true,
-    },
-    qualityScore: {
-      type: Number,
-      default: 5.0,
-      min: 1.0,
-      max: 5.0,
-    },
-    penaltyStatus: {
-      type: String,
-      enum: ['Active', 'Warning', 'Suspended'],
-      default: 'Active',
-    },
-    district: {
-      type: String,
-      trim: true,
-      default: '',
-      index: true,
-    },
-    upazila: {
-      type: String,
-      trim: true,
-      default: '',
-      index: true,
-    },
-    referralCode: {
-      type: String,
-      unique: true,
-      sparse: true,
-      uppercase: true,
-      trim: true,
-    },
-    referredByAgent: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
       default: null,
     },
     profilePhoto: {
@@ -177,10 +73,61 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
-    schemaVersionLock: {
+    role: {
       type: String,
-      default: 'v3.8.0',
-      immutable: true,
+      enum: ['Customer', 'Mistri', 'Agent', 'Merchant', 'Admin', 'SuperAdmin'],
+      default: 'Customer',
+      required: true,
+    },
+    district: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    upazila: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    walletAccounts: {
+      type: [walletAccountSchema],
+      default: [],
+    },
+    termsAcceptedVersion: {
+      type: String,
+      required: [true, 'Terms acceptance is required'],
+    },
+    merchantCommissionAgreed: {
+      type: Boolean,
+      default: false,
+    },
+    accountStatus: {
+      type: String,
+      enum: ['Active', 'Suspended', 'Pending', 'Locked'],
+      default: 'Active',
+    },
+    isAvailable: {
+      type: Boolean,
+      default: true,
+    },
+    skills: {
+      type: [String],
+      default: [],
+    },
+    averageRating: {
+      type: Number,
+      default: 5.0,
+      min: 0,
+      max: 5,
+    },
+    totalReviews: {
+      type: Number,
+      default: 0,
+    },
+    referredByAgent: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
   },
   {
@@ -188,35 +135,15 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-userSchema
-  .virtual('password')
-  .get(function () {
-    return this.passwordHash;
-  })
-  .set(function (value) {
-    this.passwordHash = value;
-  });
+userSchema.index({ name: 1 }, { collation: { locale: 'en', strength: 2 } });
+userSchema.index({ role: 1, district: 1, upazila: 1, accountStatus: 1 });
 
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('passwordHash')) return next();
-  try {
-    const saltRounds = parseInt(process.env.BCRYPT_SALT_ROUNDS, 10) || 12;
-    const hashed = await bcrypt.hash(this.passwordHash, saltRounds);
-    this.passwordHash = hashed;
-    this.passwordChangedAt = new Date(Date.now() - 1000);
-    next();
-  } catch (err) {
-    next(err);
-  }
+userSchema.virtual('isLocked').get(function () {
+  return Boolean(this.lockUntil && this.lockUntil > Date.now());
 });
 
 userSchema.methods.comparePassword = async function (candidatePassword) {
-  if (!this.passwordHash) return false;
   return bcrypt.compare(candidatePassword, this.passwordHash);
-};
-
-userSchema.methods.isLocked = function () {
-  return Boolean(this.lockUntil && this.lockUntil > Date.now());
 };
 
 userSchema.methods.changedPasswordAfter = function (jwtTimestamp) {
@@ -227,4 +154,10 @@ userSchema.methods.changedPasswordAfter = function (jwtTimestamp) {
   return false;
 };
 
-module.exports = mongoose.model('User', userSchema);
+userSchema.methods.hasVerifiedWallet = function () {
+  return this.walletAccounts && this.walletAccounts.some((w) => w.isVerified === true);
+};
+
+const User = mongoose.model('User', userSchema);
+
+module.exports = User;
