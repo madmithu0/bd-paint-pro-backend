@@ -1,8 +1,10 @@
 const crypto = require('crypto');
 const Job = require('../models/Job');
 const User = require('../models/User');
+const Kill = require('../models/Kill');
 const AgentLead = require('../models/AgentLead');
 const ServiceCategory = require('../models/ServiceCategory');
+const { Coupon } = require('../models/ExtraModules');
 const { calculateJobPriceAndDays } = require('../utils/priceUtils');
 const { extractSlotIntent } = require('../utils/aiMeasureUtils');
 const { maskMistriContactIfUnpaid } = require('../middleware/advancePaymentGate');
@@ -23,6 +25,14 @@ const createJob = async (req, res, next) => {
       wallPhotos = [],
       agentId = null,
       mistriCount,
+      district = '',
+      upazila = '',
+      isUrgent = false,
+      isExpatBooking = false,
+      expatWhatsapp = '',
+      couponCode = '',
+      redeemPoints = 0,
+      weatherChecked = false,
     } = req.body;
 
     let resolvedServices = [];
@@ -87,7 +97,6 @@ const createJob = async (req, res, next) => {
           estimatedMaterialCost: est.estimatedMaterialCost,
           addedMidJob: false,
         });
-
         numericSqft += est.sqft;
         totalSlots += est.calculatedSlots;
         totalBill += est.subTotal;
@@ -116,6 +125,51 @@ const createJob = async (req, res, next) => {
       totalSlots = legacyEstimate.totalDays;
     }
 
+    const killDoc = await Kill.findOne().lean();
+    const urgentPercent =
+      killDoc && killDoc.extraConfig && typeof killDoc.extraConfig.urgentChargePercent === 'number'
+        ? killDoc.extraConfig.urgentChargePercent
+        : 15;
+    const urgentSurcharge = isUrgent ? Math.round((totalBill * urgentPercent) / 100) : 0;
+
+    let appliedCouponCode = '';
+    let couponDiscount = 0;
+    if (couponCode && String(couponCode).trim()) {
+      const coupon = await Coupon.findOne({
+        code: String(couponCode).trim().toUpperCase(),
+        isActive: true,
+      });
+      const now = new Date();
+      if (
+        coupon &&
+        now >= new Date(coupon.validFrom) &&
+        now <= new Date(coupon.validUntil) &&
+        coupon.usedCount < coupon.usageLimit &&
+        totalBill >= coupon.minOrderAmount
+      ) {
+        if (coupon.discountType === 'PERCENT') {
+          couponDiscount = Math.round((totalBill * coupon.discountValue) / 100);
+          if (coupon.maxDiscountAmount > 0 && couponDiscount > coupon.maxDiscountAmount) {
+            couponDiscount = coupon.maxDiscountAmount;
+          }
+        } else {
+          couponDiscount = coupon.discountValue;
+        }
+        couponDiscount = Math.min(couponDiscount, totalBill);
+        appliedCouponCode = coupon.code;
+        coupon.usedCount += 1;
+        await coupon.save();
+      }
+    }
+
+    let pointsRedeemed = 0;
+    const customerDoc = await User.findById(req.user.id);
+    if (customerDoc && Number(redeemPoints) > 0 && customerDoc.loyaltyPoints >= Number(redeemPoints)) {
+      pointsRedeemed = Math.min(Number(redeemPoints), Math.max(0, totalBill + urgentSurcharge - couponDiscount));
+      customerDoc.loyaltyPoints -= pointsRedeemed;
+      await customerDoc.save();
+    }
+
     let resolvedAgentId = agentId || (req.user.role === 'Agent' ? req.user.id : null);
     if (!resolvedAgentId && req.user.phone) {
       const activeLead = await AgentLead.findOne({
@@ -134,22 +188,25 @@ const createJob = async (req, res, next) => {
       const dbMistris = await User.find({
         _id: { $in: requestedIds },
         role: 'Mistri',
-        active: true,
-        suspended: false,
+        accountStatus: 'Active',
       }).select('_id name');
 
       validatedManualMistris = dbMistris.map((m) => ({ mistriId: m._id, mistriName: m.name }));
       preAssignedMistriIds = dbMistris.map((m) => m._id);
     }
-
     const finalMistriCount =
       preAssignedMistriIds.length > 0
         ? preAssignedMistriIds.length
         : Math.max(1, Number(mistriCount) || Math.ceil(totalSlots / 5) || 1);
     const calculatedDays = Number((totalSlots / finalMistriCount).toFixed(2));
+    const publicTrackingToken = crypto.randomBytes(12).toString('hex');
 
     const job = await Job.create({
       customer: req.user.id,
+      customerName: customerDoc ? customerDoc.name : '',
+      customerPhone: customerDoc ? customerDoc.phone : '',
+      district: String(district || (customerDoc && customerDoc.district) || '').trim(),
+      upazila: String(upazila || (customerDoc && customerDoc.upazila) || '').trim(),
       agent: resolvedAgentId,
       assignedMistri: preAssignedMistriIds,
       customerSelectedMistris: validatedManualMistris,
@@ -170,6 +227,15 @@ const createJob = async (req, res, next) => {
       wallProblem,
       wallDamageLevel,
       wallPhotos,
+      isUrgent: Boolean(isUrgent),
+      urgentSurcharge,
+      isExpatBooking: Boolean(isExpatBooking),
+      expatWhatsapp: String(expatWhatsapp || '').trim(),
+      publicTrackingToken,
+      couponCode: appliedCouponCode,
+      couponDiscount,
+      pointsRedeemed,
+      weatherChecked: Boolean(weatherChecked),
       startOtp: String(crypto.randomInt(1000, 9999)),
       endOtp: String(crypto.randomInt(1000, 9999)),
     });
@@ -179,7 +245,11 @@ const createJob = async (req, res, next) => {
       totalSlots: Number(totalSlots.toFixed(2)),
       totalDays: calculatedDays,
       mistriCount: finalMistriCount,
-      totalPrice: totalBill,
+      basePrice: totalBill,
+      urgentSurcharge,
+      couponDiscount,
+      pointsRedeemed,
+      totalPrice: job.totalBill,
       materialCost: totalMaterialCost,
       labourCost: totalLabourCost,
       netProfit: job.netProfit,
@@ -189,6 +259,7 @@ const createJob = async (req, res, next) => {
     return res.status(201).json({
       success: true,
       message: 'Job created successfully.',
+      trackingUrl: `/track/${publicTrackingToken}`,
       estimate,
       job,
     });
@@ -196,6 +267,7 @@ const createJob = async (req, res, next) => {
     next(error);
   }
 };
+
 const getJobList = async (req, res, next) => {
   try {
     const { status, page = 1, limit = 20 } = req.query;
@@ -210,14 +282,13 @@ const getJobList = async (req, res, next) => {
     const [rawJobs, total] = await Promise.all([
       Job.find(filter)
         .populate('customer', 'name phone profilePhoto')
-        .populate('assignedMistri', 'name phone profilePhoto qualityScore')
+        .populate('assignedMistri', 'name phone profilePhoto qualityScore isCertifiedMistri')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(Number(limit))
         .lean(),
       Job.countDocuments(filter),
     ]);
-
     const jobs = rawJobs.map((j) => {
       const isAdvancePaid = Boolean(j.milestone1Paid || (j.milestoneStages && j.milestoneStages.stage1Paid));
       if (Array.isArray(j.assignedMistri)) {
@@ -244,7 +315,7 @@ const getJobDetails = async (req, res, next) => {
     const job = await Job.findById(req.params.id)
       .populate('customer', 'name phone profilePhoto')
       .populate('agent', 'name phone')
-      .populate('assignedMistri', 'name phone profilePhoto qualityScore')
+      .populate('assignedMistri', 'name phone profilePhoto qualityScore isCertifiedMistri introVideoUrl')
       .populate('assignedTeam', 'teamName')
       .lean();
 
@@ -262,7 +333,7 @@ const getJobDetails = async (req, res, next) => {
       );
     }
 
-    const baseNetProfit = Math.max(0, job.price - (job.materialCost || 0));
+    const baseNetProfit = Math.max(0, job.totalBill - (job.materialCost || 0));
     const mistriAmount = Number(((baseNetProfit * job.mistriSharePercent) / 100).toFixed(2));
     const agentAmount = Number(((baseNetProfit * job.agentSharePercent) / 100).toFixed(2));
     const platformAmount = Number(((baseNetProfit * job.platformSharePercent) / 100).toFixed(2));
@@ -295,8 +366,7 @@ const assignJob = async (req, res, next) => {
       const validMistris = await User.find({
         _id: { $in: mistriIds },
         role: 'Mistri',
-        active: true,
-        suspended: false,
+        accountStatus: 'Active',
       }).select('_id');
 
       if (validMistris.length !== mistriIds.length) {
@@ -325,111 +395,4 @@ const assignJob = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-};
-
-const addMidJobService = async (req, res, next) => {
-  try {
-    const { serviceId, sqft, coatCount = 2, isMistriOnly = false, paintBrand = '' } = req.body;
-    const job = await Job.findById(req.params.id);
-
-    if (!job || ['Completed', 'Cancelled'].includes(job.status)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Mid-job add-on can only be appended to an active job.',
-      });
-    }
-
-    const cat = await ServiceCategory.findById(serviceId);
-    if (!cat || !cat.isActive) {
-      return res.status(404).json({ success: false, message: 'Selected service category is unavailable.' });
-    }
-
-    const est = cat.calculateEstimate(sqft, Boolean(isMistriOnly), coatCount);
-    if (est.sqft <= 0) {
-      return res.status(400).json({ success: false, message: 'Valid Sqft is required for add-on service.' });
-    }
-
-    job.selectedServices.push({
-      serviceId: cat._id,
-      code: cat.code,
-      name: cat.name,
-      serviceName: cat.name,
-      sqft: est.sqft,
-      coatCount: Number(coatCount) || cat.defaultCoats || 2,
-      isMistriOnly: Boolean(isMistriOnly),
-      paintBrand: String(paintBrand || '').trim(),
-      slotSqftPerDay: cat.slotSqftPerDay,
-      calculatedSlots: est.calculatedSlots,
-      appliedRate: est.appliedRate,
-      subTotal: est.subTotal,
-      estimatedMaterialCost: est.estimatedMaterialCost,
-      addedMidJob: true,
-    });
-
-    await job.save();
-
-    const supplementaryAdvance30 = Math.round(est.subTotal * 0.30);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Mid-job add-on service appended successfully.',
-      addedService: {
-        serviceName: cat.name,
-        sqft: est.sqft,
-        subTotal: est.subTotal,
-        supplementaryAdvance30,
-      },
-      job,
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-const updateJobStatus = async (req, res, next) => {
-  try {
-    const { status, otp, cancelReason } = req.body;
-    const job = await Job.findById(req.params.id);
-
-    if (!job) {
-      return res.status(404).json({ success: false, message: 'Job not found.' });
-    }
-
-    if (status === 'In-Progress') {
-      if (otp && String(otp) !== job.startOtp) {
-        return res.status(400).json({ success: false, message: 'Invalid Job Start OTP.' });
-      }
-      job.startedAt = new Date();
-    }
-
-    if (status === 'Completed') {
-      if (otp && String(otp) !== job.endOtp) {
-        return res.status(400).json({ success: false, message: 'Invalid Job Completion OTP.' });
-      }
-      job.completedAt = new Date();
-    }
-
-    if (status === 'Cancelled') {
-      job.cancelReason = cancelReason || 'Cancelled by user';
-    }
-
-    job.status = status;
-    await job.save();
-
-    return res.status(200).json({
-      success: true,
-      message: `Job status updated to ${status}.`,
-      job,
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-module.exports = {
-  createJob,
-  getJobList,
-  getJobDetails,
-  assignJob,
-  addMidJobService,
-  updateJobStatus,
 };
