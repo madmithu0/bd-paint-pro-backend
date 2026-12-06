@@ -103,13 +103,37 @@ const customerSelectedMistriSchema = new mongoose.Schema(
   },
   { _id: false }
 );
+
 const jobSchema = new mongoose.Schema(
   {
     customer: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      required: function () {
+        return !this.isOneClickLead;
+      },
+      default: null,
       index: true,
+    },
+    customerName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    customerPhone: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    district: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    upazila: {
+      type: String,
+      trim: true,
+      default: '',
     },
     agent: {
       type: mongoose.Schema.Types.ObjectId,
@@ -146,8 +170,11 @@ const jobSchema = new mongoose.Schema(
     },
     sqft: {
       type: Number,
-      required: [true, 'Square feet (Sqft) is required'],
-      min: [1, 'Sqft must be greater than 0'],
+      required: function () {
+        return !this.isOneClickLead;
+      },
+      default: 0,
+      min: 0,
     },
     totalSqft: {
       type: Number,
@@ -155,7 +182,10 @@ const jobSchema = new mongoose.Schema(
     },
     price: {
       type: Number,
-      required: [true, 'Total job price is required'],
+      required: function () {
+        return !this.isOneClickLead;
+      },
+      default: 0,
       min: 0,
     },
     totalBill: {
@@ -286,6 +316,55 @@ const jobSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    isOneClickLead: {
+      type: Boolean,
+      default: false,
+    },
+    isUrgent: {
+      type: Boolean,
+      default: false,
+    },
+    urgentSurcharge: {
+      type: Number,
+      default: 0,
+    },
+    isExpatBooking: {
+      type: Boolean,
+      default: false,
+    },
+    expatWhatsapp: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    publicTrackingToken: {
+      type: String,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
+    couponCode: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: '',
+    },
+    couponDiscount: {
+      type: Number,
+      default: 0,
+    },
+    pointsRedeemed: {
+      type: Number,
+      default: 0,
+    },
+    cashbackEarned: {
+      type: Number,
+      default: 0,
+    },
+    weatherChecked: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
@@ -326,10 +405,15 @@ jobSchema.pre('save', function (next) {
     this.totalSlots = Number((this.sqft / Math.max(50, this.perDayCapacity)).toFixed(2));
   }
 
+  const finalPayable = Math.max(
+    0,
+    this.price + (this.urgentSurcharge || 0) - (this.couponDiscount || 0) - (this.pointsRedeemed || 0)
+  );
+
   this.totalSqft = this.sqft;
-  this.totalBill = this.price;
+  this.totalBill = finalPayable;
   this.totalDays = Number((this.totalSlots / Math.max(1, this.mistriCount)).toFixed(2));
-  this.netProfit = Math.max(0, this.price - this.materialCost);
+  this.netProfit = Math.max(0, finalPayable - this.materialCost);
 
   if (this.milestone1Paid && !this.milestoneStages.stage1Paid) {
     this.milestoneStages.stage1Paid = true;
@@ -337,11 +421,11 @@ jobSchema.pre('save', function (next) {
     this.milestone1Paid = true;
   }
 
-  this.milestoneStages.stage1Amount = Math.round(this.price * 0.30);
-  this.milestoneStages.stage2Amount = Math.round(this.price * 0.40);
+  this.milestoneStages.stage1Amount = Math.round(finalPayable * 0.30);
+  this.milestoneStages.stage2Amount = Math.round(finalPayable * 0.40);
   this.milestoneStages.stage3Amount = Math.max(
     0,
-    this.price - this.milestoneStages.stage1Amount - this.milestoneStages.stage2Amount
+    finalPayable - this.milestoneStages.stage1Amount - this.milestoneStages.stage2Amount
   );
 
   this.hasAgent = Boolean(this.agent);
