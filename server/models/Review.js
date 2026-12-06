@@ -30,6 +30,15 @@ const reviewSchema = new mongoose.Schema(
       maxlength: 1000,
       default: '',
     },
+    videoReviewUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    isVideoApproved: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
