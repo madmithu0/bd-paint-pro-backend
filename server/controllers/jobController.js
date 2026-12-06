@@ -396,3 +396,125 @@ const assignJob = async (req, res, next) => {
     next(error);
   }
 };
+const addMidJobService = async (req, res, next) => {
+  try {
+    const { serviceId, sqft, coatCount = 2, isMistriOnly = false, paintBrand = '' } = req.body;
+    const job = await Job.findById(req.params.id);
+
+    if (!job || ['Completed', 'Cancelled'].includes(job.status)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Mid-job add-on can only be appended to an active job.',
+      });
+    }
+
+    const cat = await ServiceCategory.findById(serviceId);
+    if (!cat || !cat.isActive) {
+      return res.status(404).json({ success: false, message: 'Selected service category is unavailable.' });
+    }
+
+    const est = cat.calculateEstimate(sqft, Boolean(isMistriOnly), coatCount);
+    if (est.sqft <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid Sqft is required for add-on service.' });
+    }
+
+    job.selectedServices.push({
+      serviceId: cat._id,
+      code: cat.code,
+      name: cat.name,
+      serviceName: cat.name,
+      sqft: est.sqft,
+      coatCount: Number(coatCount) || cat.defaultCoats || 2,
+      isMistriOnly: Boolean(isMistriOnly),
+      paintBrand: String(paintBrand || '').trim(),
+      slotSqftPerDay: cat.slotSqftPerDay,
+      calculatedSlots: est.calculatedSlots,
+      appliedRate: est.appliedRate,
+      subTotal: est.subTotal,
+      estimatedMaterialCost: est.estimatedMaterialCost,
+      addedMidJob: true,
+    });
+
+    await job.save();
+
+    const supplementaryAdvance30 = Math.round(est.subTotal * 0.30);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Mid-job add-on service appended successfully.',
+      addedService: {
+        serviceName: cat.name,
+        sqft: est.sqft,
+        subTotal: est.subTotal,
+        supplementaryAdvance30,
+      },
+      job,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const updateJobStatus = async (req, res, next) => {
+  try {
+    const { status, otp, cancelReason } = req.body;
+    const job = await Job.findById(req.params.id);
+
+    if (!job) {
+      return res.status(404).json({ success: false, message: 'Job not found.' });
+    }
+
+    if (status === 'In-Progress') {
+      if (otp && String(otp) !== job.startOtp) {
+        return res.status(400).json({ success: false, message: 'Invalid Job Start OTP.' });
+      }
+      job.startedAt = new Date();
+    }
+
+    if (status === 'Completed') {
+      if (otp && String(otp) !== job.endOtp) {
+        return res.status(400).json({ success: false, message: 'Invalid Job Completion OTP.' });
+      }
+      job.completedAt = new Date();
+
+      if (job.customer && job.cashbackEarned === 0 && job.totalBill > 0) {
+        const killDoc = await Kill.findOne().lean();
+        const cashbackPercent =
+          killDoc && killDoc.extraConfig && typeof killDoc.extraConfig.cashbackPercent === 'number'
+            ? killDoc.extraConfig.cashbackPercent
+            : 2;
+        const earnedPoints = Math.round((job.totalBill * cashbackPercent) / 100);
+        if (earnedPoints > 0) {
+          job.cashbackEarned = earnedPoints;
+          await User.findByIdAndUpdate(job.customer, {
+            $inc: { loyaltyPoints: earnedPoints },
+          });
+        }
+      }
+    }
+
+    if (status === 'Cancelled') {
+      job.cancelReason = cancelReason || 'Cancelled by user';
+    }
+
+    job.status = status;
+    await job.save();
+
+    return res.status(200).json({
+      success: true,
+      message: `Job status updated to ${status}.`,
+      job,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = {
+  createJob,
+  getJobList,
+  getJobDetails,
+  assignJob,
+  addMidJobService,
+  updateJobStatus,
+};
