@@ -37,12 +37,13 @@ const createPayment = async (req, res, next) => {
     }
 
     const numericAmount = Number(amount);
-    const stage1Expected = job.milestoneStages?.stage1Amount || Math.round(job.price * 0.30);
+    const payableTotal = job.totalBill > 0 ? job.totalBill : job.price;
+    const stage1Expected = job.milestoneStages?.stage1Amount || Math.round(payableTotal * 0.30);
 
-    if (paymentType === 'Full' && numericAmount !== job.price) {
+    if (paymentType === 'Full' && numericAmount !== payableTotal) {
       return res.status(400).json({
         success: false,
-        message: `Exact amount mismatch! Expected BDT ${job.price}, received BDT ${numericAmount}.`,
+        message: `Exact amount mismatch! Expected BDT ${payableTotal}, received BDT ${numericAmount}.`,
       });
     }
     if ((paymentType === 'Advance30' || milestoneStage === '30%') && numericAmount !== stage1Expected) {
@@ -53,7 +54,7 @@ const createPayment = async (req, res, next) => {
     }
 
     const vatCalc = await calculateMushakVat(numericAmount);
-    const ratio = job.price > 0 ? Math.min(1, numericAmount / job.price) : 1;
+    const ratio = payableTotal > 0 ? Math.min(1, numericAmount / payableTotal) : 1;
     const proportionalMaterial = Math.round((job.materialCost || 0) * ratio);
     const netProfitPortion = Math.max(0, numericAmount - proportionalMaterial - vatCalc.vatAmount);
 
@@ -168,7 +169,7 @@ const getPaymentList = async (req, res, next) => {
   try {
     const filter = ['SuperAdmin', 'Admin'].includes(req.user.role) ? {} : { payer: req.user.id };
     const payments = await Payment.find(filter)
-      .populate('job', 'sqft price status isMistriOnly milestone1Paid')
+      .populate('job', 'sqft price totalBill status isMistriOnly milestone1Paid')
       .sort({ createdAt: -1 })
       .lean();
 
