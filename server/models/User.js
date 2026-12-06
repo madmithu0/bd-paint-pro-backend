@@ -129,6 +129,32 @@ const userSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    introVideoUrl: {
+      type: String,
+      default: '',
+    },
+    isVideoProfileApproved: {
+      type: Boolean,
+      default: false,
+    },
+    isCertifiedMistri: {
+      type: Boolean,
+      default: false,
+    },
+    isExpatUser: {
+      type: Boolean,
+      default: false,
+    },
+    expatCountry: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    loyaltyPoints: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
   },
   {
     timestamps: true,
