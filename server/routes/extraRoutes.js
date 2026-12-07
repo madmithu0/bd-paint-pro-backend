@@ -2,9 +2,10 @@ const express = require('express');
 const router = express.Router();
 
 const extraController = require('../controllers/extraController');
-const { protect } = require('../middleware/authMiddleware');
-const { verifyAdmin } = require('../middleware/adminMiddleware');
+const { verifyToken: protect, requireRole } = require('../middleware/authMiddleware');
 const { Gallery, Coupon, TrainingModule } = require('../models/ExtraModules');
+
+const verifyAdmin = requireRole(['Admin', 'SuperAdmin']);
 
 // Public Routes (No Login Required)
 router.post('/one-click-booking', extraController.createOneClickBooking);
@@ -39,7 +40,9 @@ router.patch('/admin/gallery/:id/approve', protect, verifyAdmin, async (req, res
       { isApproved: true },
       { new: true }
     );
-    if (!item) return res.status(404).json({ success: false, message: 'Gallery item not found' });
+    if (!item) {
+      return res.status(404).json({ success: false, message: 'Gallery item not found' });
+    }
     return res.status(200).json({ success: true, item });
   } catch (error) {
     next(error);
@@ -76,7 +79,9 @@ router.post('/admin/coupons', protect, verifyAdmin, async (req, res, next) => {
 router.patch('/admin/coupons/:id/toggle', protect, verifyAdmin, async (req, res, next) => {
   try {
     const coupon = await Coupon.findById(req.params.id);
-    if (!coupon) return res.status(404).json({ success: false, message: 'Coupon not found' });
+    if (!coupon) {
+      return res.status(404).json({ success: false, message: 'Coupon not found' });
+    }
     coupon.isActive = !coupon.isActive;
     await coupon.save();
     return res.status(200).json({ success: true, coupon });
